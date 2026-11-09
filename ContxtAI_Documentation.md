@@ -218,7 +218,7 @@ async function composeContext(
 
 ```typescript
 interface CompositionConfig {
-  platform: AIPlatform;          // "chatgpt" | "claude" | "cursor" | "gemini" | "midjourney"
+  platform: AIPlatform;          // "chatgpt" | "claude" | "cursor" | "gemini" | "grok" | "deepseek" | "perplexity" | "ollama" | "midjourney"
   tokenBudget: number;           // Max tokens to use (platform-specific defaults below)
   activeTags?: string[];         // Filter to context items matching these tags
   query?: string;                // Optional: current user query for semantic retrieval (V2+)
@@ -229,10 +229,14 @@ interface CompositionConfig {
 
 | Platform | Default budget | Notes |
 |---|---|---|
-| ChatGPT | 4000 | GPT-4o optimized |
-| Claude | 8000 | Claude 3.5 Sonnet/Opus optimal recall |
-| Gemini | 10000 | Gemini 1.5 Pro massive context |
-| Cursor | 4000 | Codebase dense injection limit |
+| ChatGPT | 8000 | GPT-4o / o1 optimized budget |
+| Claude | 8000 | Claude 3.5 Sonnet / Opus optimal recall |
+| Gemini | 10000 | Gemini 1.5 Pro massive context window |
+| Grok | 8000 | Grok 2 / 3 long-form context ceiling |
+| DeepSeek | 8000 | DeepSeek-V3 / R1 reasoning budget |
+| Cursor | 8000 | Codebase dense injection limit |
+| Perplexity | 8000 | Search synthesis budget |
+| Ollama | 8000 | Local LLM instruction budget |
 | Midjourney | 300 | Embedded in `/imagine` prompt — hard limit |
 
 ---
@@ -450,38 +454,51 @@ interface ContextBridge {
 }
 ```
 
-### Implementation note: React synthetic events
+### Implementation Architecture: Universal Self-Healing Injection Pipeline
 
-Most AI tools use React. Setting `textarea.value = "..."` directly does not trigger React's internal state update and the inject will appear to fail. The correct pattern:
+Modern AI platforms do not rely on standard uncontrolled `<textarea>` elements. They use sophisticated rich-text abstractions:
+- **ChatGPT & Grok:** Meta's Lexical Editor (`contenteditable="true"` with internal AST reconciliation). Synthetic `InputEvent("beforeinput")` triggers Lexical's internal plugin listeners which call `preventDefault()` on unverified events.
+- **Claude:** ProseMirror editor (`contenteditable="true"` with custom selection and transaction handlers).
+- **Gemini:** Dynamic rich textarea wrappers with multi-tiered input handlers.
+- **DeepSeek:** Dynamically auto-resizing textareas and custom composition nodes.
+
+To guarantee resilience against DOM mutations and framework updates across all platforms without breaking, ContxtAI implements a 5-tier **Universal Injection Pipeline** (`extension/contents/bridges/universalInjector.ts`):
 
 ```typescript
-async inject(context: string): Promise<void> {
-  const el = this.getInjectionPoint() as HTMLTextAreaElement;
-  if (!el) return;
-
-  const nativeSetter = Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype, "value"
-  )?.set;
-
-  nativeSetter?.call(el, context);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
+export async function injectTextUniversal(
+  element: Element | null,
+  text: string
+): Promise<boolean> {
+  // Tier 1: Selection & Native Document Transaction (execCommand)
+  // Ensures Lexical, ProseMirror, and Quill register native input transactions.
+  
+  // Tier 2: Synthetic Clipboard Transfer (paste via DataTransfer)
+  // Dispatches synthetic 'paste' event with text/plain payload.
+  
+  // Tier 3: Synthetic InputEvent Dispatch ("beforeinput" / "input")
+  // Fires structured InputEvents for frameworks listening to input streams.
+  
+  // Tier 4: Prototype Property Descriptor Setter Bypass
+  // Invokes native value setter for standard HTMLTextAreaElement / HTMLInputElement.
+  
+  // Tier 5: Direct Text Node & Verification Check
+  // Validates injection in the DOM and falls back to direct node replacement if empty.
 }
 ```
 
-Each bridge must be tested independently as platforms update their DOM structure frequently.
-
 ### Bridge status
 
-| Platform | Bridge file | Injection method | Status |
-|---|---|---|---|
-| ChatGPT | `chatgpt.ts` | Textarea + React events | Planned (MVP) |
-| Claude | `claude.ts` | Textarea + React events | Planned (MVP) |
-| Gemini | `gemini.ts` | Textarea + React events | Planned (MVP) |
-| Cursor | `cursor.ts` | `.cursorrules` prepend | Planned (V2) |
-| Midjourney | `midjourney.ts` | Discord input + `/imagine` prefix | Planned (V2) |
-| Perplexity | `perplexity.ts` | Textarea | Planned (V2) |
-| Local LLMs (Ollama) | `ollama.ts` | System prompt API | Planned (V2) |
+| Platform | Bridge file | Host Domains | Injection Method | Status |
+|---|---|---|---|---|
+| ChatGPT | `chatgpt.ts` | `chatgpt.com`, `chat.openai.com` | Lexical / Universal Injector | **Supported (Production)** |
+| Claude | `claude.ts` | `claude.ai` | ProseMirror / Universal Injector | **Supported (Production)** |
+| Gemini | `gemini.ts` | `gemini.google.com` | Rich Textarea / Universal Injector | **Supported (Production)** |
+| Grok | `grok.ts` | `grok.com`, `x.ai` | Lexical / Universal Injector | **Supported (Production)** |
+| DeepSeek | `deepseek.ts` | `chat.deepseek.com` | Dynamic Textarea / Universal Injector | **Supported (Production)** |
+| Cursor | `cursor.ts` | Local IDE | `.cursorrules` prepend | Planned (V2) |
+| Perplexity | `perplexity.ts` | `perplexity.ai` | Universal Textarea | Planned (V2) |
+| Local LLMs | `ollama.ts` | Localhost | System Prompt API | Planned (V2) |
+| Midjourney | `midjourney.ts` | Discord | `/imagine` prefix | Planned (V2) |
 
 ---
 
@@ -530,7 +547,7 @@ For tools that expose a persistent system prompt or configuration file (Claude P
 - Cursor: write to `.cursorrules` in the workspace root
 - OpenAI: use the Custom Instructions API if accessible
 
-**Recommendation:** MVP ships strategy 1. Strategy 2 has been successfully launched for ChatGPT, Claude, and Gemini using `document.execCommand("insertText")`. Strategy 3 is the long-term target for tools that support it.
+**Recommendation:** MVP ships strategy 1. Strategy 2 has been successfully launched for ChatGPT, Claude, and Gemini using synthetic input pipelines (`InputEvent("beforeinput")` and simulated `ClipboardEvent("paste")` with React property setter fallbacks) for seamless ProseMirror and Lexical editor synchronization. Strategy 3 is the long-term target for tools that support it.
 
 ---
 
@@ -660,12 +677,12 @@ Goal: prove the core value loop with minimal surface area.
 |---|---|
 | Bundle editor | Create, edit, delete bundles with the YAML-style schema |
 | Bundle switcher | Switch active bundle from the extension popup |
-| Context generation | Template engine for ChatGPT, Claude, Gemini |
+| Context generation | Template engine for ChatGPT, Claude, Gemini, Grok, DeepSeek |
 | Copy-to-clipboard injection | User copies generated prompt and pastes manually |
 | Local storage | IndexedDB, no sync |
 | Export / import | JSON-based bundle portability |
 
-Target platforms: ChatGPT, Claude, Gemini
+Target platforms: ChatGPT, Claude, Gemini, Grok, DeepSeek
 
 ### V2 — Weeks 7–14
 
@@ -673,7 +690,7 @@ Goal: remove friction from the injection step, add durability.
 
 | Feature | Details |
 |---|---|
-| Auto DOM injection | ContextBridge for ChatGPT, Claude, Gemini |
+| Auto DOM injection | ContextBridge with 5-tier Universal Injection Pipeline for ChatGPT, Claude, Gemini, Grok, DeepSeek |
 | Tool-specific templates | Cursor, Midjourney, Perplexity bridges |
 | Bundle versioning | Git-like diff — see what changed between bundle versions |
 | Context diff view | Visual "what will be injected" preview before activation |
@@ -722,50 +739,51 @@ Goal: AI-assisted context management.
 
 ```
 ContxtAI/
-├── extension/                  # Plasmo browser extension
-│   ├── popup/                  # React popup UI
-│   │   ├── Popup.tsx
+├── extension/                  # Plasmo browser extension (Manifest V3)
+│   ├── popup/                  # React popup UI & platform detection
+│   │   ├── index.tsx
 │   │   └── components/
-│   ├── content/                # Page-injected scripts
+│   ├── options.tsx             # Full-page bundle & settings editor
+│   ├── contents/               # Content scripts & DOM bridge orchestration
 │   │   ├── index.ts
 │   │   └── bridges/            # Per-platform ContextBridge implementations
-│   │       ├── chatgpt.ts
-│   │       ├── claude.ts
-│   │       ├── gemini.ts
-│   │       └── cursor.ts
-│   ├── background/             # MV3 service worker
-│   │   └── index.ts
-│   └── manifest.config.ts
+│   │       ├── universalInjector.ts # 5-tier self-healing injection pipeline
+│   │       ├── chatgpt.ts      # ChatGPT (Lexical editor bridge)
+│   │       ├── claude.ts       # Claude (ProseMirror contenteditable bridge)
+│   │       ├── gemini.ts       # Gemini (Rich textarea bridge)
+│   │       ├── grok.ts         # Grok (grok.com & x.ai bridge)
+│   │       └── deepseek.ts     # DeepSeek (chat.deepseek.com bridge)
+│   ├── background.ts           # Service worker (inactive when idle)
+│   └── package.json
 │
-├── core/                       # @ContxtAI/core — platform-agnostic logic
-│   ├── engine/
-│   │   ├── compose.ts          # Context composition
-│   │   ├── rank.ts             # Field ranking and filtering
-│   │   └── tokenCount.ts       # Rough token estimation
-│   ├── templates/
-│   │   ├── index.ts            # Template registry
-│   │   ├── chatgpt.ts
-│   │   ├── claude.ts
-│   │   ├── gemini.ts
-│   │   ├── cursor.ts
-│   │   └── midjourney.ts
-│   ├── store/
-│   │   ├── indexeddb.ts        # IndexedDB adapter (MVP)
-│   │   └── sqlite.ts           # SQLite WASM adapter (V2)
-│   ├── types.ts                # All TypeScript interfaces
-│   └── index.ts                # Public API exports
+├── core/                       # @contxtai/core — platform-agnostic logic
+│   ├── src/
+│   │   ├── config.ts           # Token ceilings & platform defaults
+│   │   ├── types.ts            # TypeScript interfaces & domain types
+│   │   ├── index.ts            # Public API exports
+│   │   ├── engine/
+│   │   │   ├── compose.ts      # Context composition
+│   │   │   ├── rank.ts         # Field priority ranking & token budget trimming
+│   │   │   ├── scrubber.ts     # Local zero-leak PII/secret scrubber
+│   │   │   └── tokenCount.ts   # Token estimation
+│   │   ├── templates/
+│   │   │   ├── index.ts        # Template registry
+│   │   │   ├── chatgpt.ts
+│   │   │   ├── claude.ts
+│   │   │   ├── gemini.ts
+│   │   │   ├── grok.ts
+│   │   │   └── deepseek.ts
+│   │   └── store/
+│   │       └── indexeddb.ts    # IndexedDB persistence adapter
+│   └── test/                   # Vitest unit test suites
+│       ├── bundle.test.ts
+│       ├── rank.test.ts
+│       ├── scrubber.test.ts
+│       ├── templates.test.ts
+│       └── tokenCount.test.ts
 │
-
-├── bundles/                    # Example and starter bundles
-│   ├── starter-developer.json
-│   ├── starter-writer.json
-│   └── starter-researcher.json
-│
-├── docs/                       # Documentation (this file lives here)
-│   ├── ContxtAI_Documentation.md
-│   └── architecture/
-│
-└── packages.json
+├── README.md                   # Project overview & quick start
+└── ContxtAI_Documentation.md   # Architectural blueprint & specification
 ```
 
 ---

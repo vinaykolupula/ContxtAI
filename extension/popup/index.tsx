@@ -1,3 +1,10 @@
+/**
+ * @fileoverview Browser Action Popup Interface
+ * Provides the user with a real-time dashboard for selecting context profiles,
+ * monitoring token utilization (Context Thermometer), auditing security/privacy detections,
+ * managing Context Fade warnings, and triggering instant context injection or distillation.
+ */
+
 import React, { useEffect, useState } from "react";
 import {
   getAllBundles, loadBundle, saveBundle, composeContext, getTemplate, createBundle, getActiveBundleId, setActiveBundleId, PLATFORM_CONFIGS, scrubText, scrubAndReport
@@ -5,21 +12,120 @@ import {
 import type { ContextBundle } from "@contxtai/core";
 import iconUrl from "data-base64:~assets/icon.png";
 
+/**
+ * React Error Boundary safeguarding the extension popup against uncaught runtime exceptions.
+ * Renders an inline dark-themed fallback card with retry capabilities rather than an empty window.
+ */
+class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean; error: Error | null }> {
+  constructor(props: any) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: any) {
+    console.error("ContxtAI Popup Error Boundary caught exception:", error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ width: "360px", minHeight: "200px", padding: "24px", backgroundColor: "#1c1c1c", color: "#ededed", fontFamily: "-apple-system, sans-serif" }}>
+          <h2 style={{ fontSize: "16px", color: "#ff4d4f", marginTop: 0 }}>Something went wrong</h2>
+          <p style={{ fontSize: "12px", color: "#a1a1aa", lineHeight: "1.5" }}>{this.state.error?.message || "An unexpected error occurred in ContxtAI."}</p>
+          <button
+            onClick={() => this.setState({ hasError: false, error: null })}
+            style={{ padding: "8px 16px", backgroundColor: "#3ecf8e", color: "#1c1c1c", border: "none", borderRadius: "6px", cursor: "pointer", fontWeight: 600, fontSize: "12px" }}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+/**
+ * Root Popup export wrapped with the defensive Error Boundary.
+ */
 export default function Popup() {
+  return (
+    <ErrorBoundary>
+      <PopupContent />
+    </ErrorBoundary>
+  );
+}
+
+/**
+ * Primary interactive view controller for the ContxtAI extension popup.
+ */
+function PopupContent() {
+  // ---------------------------------------------------------------------------
+  // Profile & Bundle State
+  // ---------------------------------------------------------------------------
+  /** All saved context profiles available in the user's IndexedDB. */
   const [bundles, setBundles] = useState<ContextBundle[]>([]);
+  /** UUID of the currently selected active bundle profile. */
   const [activeBundleId, setLocalActiveBundleId] = useState<string | null>(null);
+  /** Feedback state indicating whether injection or clipboard copy succeeded. */
   const [copied, setCopied] = useState(false);
+
+  // ---------------------------------------------------------------------------
+  // Active Tab & Platform Detection State
+  // ---------------------------------------------------------------------------
+  /** Detected AI platform host in the current browser tab ("chatgpt" | "claude" | "gemini" | "grok" | "deepseek" | null). */
   const [detectedPlatform, setDetectedPlatform] = useState<string | null>(null);
-  const [securityAlerts, setSecurityAlerts] = useState<string[]>([]);
+  /** Number of user/assistant message turns scraped from the active conversation DOM. */
   const [chatLength, setChatLength] = useState<number>(0);
 
+  // ---------------------------------------------------------------------------
+  // Security & Token Utilization State
+  // ---------------------------------------------------------------------------
+  /** List of detected sensitive secret occurrences (e.g. ["1x OPENAI_KEY"]) in the active profile. */
+  const [securityAlerts, setSecurityAlerts] = useState<string[]>([]);
+  /**
+   * Real-time metrics for the Context Thermometer bar:
+   * - estimatedTokens: Aggregate token count of composed context.
+   * - maxTokens: Platform default token budget ceiling.
+   * - fieldsCount: Number of fields included after knapsack pruning.
+   * - totalFields: Total number of fields defined in the bundle.
+   */
+  const [tokenStats, setTokenStats] = useState<{ estimatedTokens: number, maxTokens: number, fieldsCount: number, totalFields: number } | null>(null);
+
+  // ---------------------------------------------------------------------------
+  // Macro-Capture & Distillation State
+  // ---------------------------------------------------------------------------
+  /** Loading indicator when the distillation prompt is actively being injected. */
+  const [distilling, setDistilling] = useState(false);
+  /** Raw JSON text string entered or pasted into the import panel. */
+  const [importJson, setImportJson] = useState("");
+  /** Toggle controlling visibility of the inline JSON import/review modal. */
+  const [showImport, setShowImport] = useState(() => localStorage.getItem("contxtai_showImport") === "true");
+  /** Target destination when importing distilled JSON: merge into active profile or create a new profile. */
+  const [importTarget, setImportTarget] = useState<"existing" | "new">("existing");
+  /** Profile title when `importTarget` is set to "new". */
+  const [newProfileName, setNewProfileName] = useState("");
+
+  // ---------------------------------------------------------------------------
+  // DOM & Connection Resiliency State
+  // ---------------------------------------------------------------------------
+  /** Whether the popup content overflows the visible viewport, prompting the floating scroll button. */
+  const [canScroll, setCanScroll] = useState(false);
+  /** Flag shown when content script connection is severed (e.g. extension updated while tab was open). */
+  const [needsReload, setNeedsReload] = useState(false);
+
+  // Load typography and inspect active tab environment on mount
   useEffect(() => {
     const link = document.createElement("link");
     link.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap";
     link.rel = "stylesheet";
     document.head.appendChild(link);
 
-    // Detect active platform from the current browser tab
+    // Detect active platform from the current browser tab URL
     if (chrome && chrome.tabs) {
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         const url = tabs[0]?.url;
@@ -29,20 +135,25 @@ export default function Popup() {
             if (hostname.includes("claude.ai")) setDetectedPlatform("claude");
             else if (hostname.includes("gemini.google.com")) setDetectedPlatform("gemini");
             else if (hostname.includes("chatgpt.com") || hostname.includes("openai.com")) setDetectedPlatform("chatgpt");
+            else if (hostname.includes("grok.com") || hostname.includes("x.ai")) setDetectedPlatform("grok");
+            else if (hostname.includes("deepseek.com")) setDetectedPlatform("deepseek");
             else setDetectedPlatform(null);
           } catch (e) { }
 
-          // Fetch chat length to determine if context is fading
-          chrome.tabs.sendMessage(tabs[0].id, { action: "GET_CHAT_LENGTH" }, (res) => {
-            if (chrome.runtime.lastError) return;
-            if (res && res.length !== undefined) {
-              setChatLength(res.length);
-            }
-          });
+          // Query content script for thread message count (used for Context Fade detection)
+          if (tabs[0]?.id) {
+            chrome.tabs.sendMessage(tabs[0].id, { action: "GET_CHAT_LENGTH" }, (res) => {
+              if (chrome.runtime.lastError) return;
+              if (res && res.length !== undefined) {
+                setChatLength(res.length);
+              }
+            });
+          }
         }
       });
     }
 
+    // Load active bundle pointer and all bundles; initialize starter profile if database is fresh
     async function loadData() {
       try {
         const activeId = await getActiveBundleId();
@@ -51,7 +162,8 @@ export default function Popup() {
         let all = await getAllBundles();
         if (all.length === 0) {
           const starterBundle = await createBundle({
-            name: "My Personal Profile", description: "A default context profile for everyday tasks.",
+            name: "My Personal Profile", 
+            description: "A default context profile for everyday tasks.",
             identity: { name: "Your Name", role: "Professional" },
             fields: [
               { id: "1", label: "Writing Tone", content: "I prefer clear, concise, and professional language without overly complex jargon.", weight: 10, tags: ["writing", "general"] },
@@ -61,20 +173,12 @@ export default function Popup() {
           all = [starterBundle];
         }
         setBundles(all);
-      } catch (err) { console.error("Error loading data", err); }
+      } catch (err) { console.error("Error loading profile bundles", err); }
     }
     loadData();
   }, []);
 
-  const handleSelect = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const id = e.target.value;
-    setLocalActiveBundleId(id);
-    await setActiveBundleId(id);
-  };
-
-  const [importJson, setImportJson] = useState("");
-  const [showImport, setShowImport] = useState(() => localStorage.getItem("contxtai_showImport") === "true");
-
+  // Synchronize inline import modal visibility with local storage for persistence across popup re-opens
   useEffect(() => {
     if (showImport) {
       localStorage.setItem("contxtai_showImport", "true");
@@ -83,13 +187,7 @@ export default function Popup() {
     }
   }, [showImport]);
 
-  const [importTarget, setImportTarget] = useState<"existing" | "new">("existing");
-  const [newProfileName, setNewProfileName] = useState("");
-  const [canScroll, setCanScroll] = useState(false);
-  const [needsReload, setNeedsReload] = useState(false);
-  const [tokenStats, setTokenStats] = useState<{ estimatedTokens: number, maxTokens: number, fieldsCount: number, totalFields: number } | null>(null);
-
-  // Proactively compose context to calculate token stats for the visualizer
+  // Proactively compose context to calculate token stats for the Context Thermometer
   useEffect(() => {
     async function calculateStats() {
       if (!activeBundleId) {
@@ -121,29 +219,35 @@ export default function Popup() {
     calculateStats();
   }, [activeBundleId, detectedPlatform, bundles]);
 
-  // Monitor the popup DOM to show a scroll indicator if content overflows
+  // Monitor the popup DOM to show a floating scroll indicator if content overflows (debounced 100ms)
   useEffect(() => {
+    let timeoutId: any = null;
     const checkScroll = () => {
-      const isScrollable = document.documentElement.scrollHeight > document.documentElement.clientHeight;
-      const isScrolledToBottom = Math.ceil(document.documentElement.scrollTop + document.documentElement.clientHeight) >= document.documentElement.scrollHeight - 5;
-      setCanScroll(isScrollable && !isScrolledToBottom);
+      if (timeoutId) return;
+      timeoutId = setTimeout(() => {
+        timeoutId = null;
+        const isScrollable = document.documentElement.scrollHeight > document.documentElement.clientHeight;
+        const isScrolledToBottom = Math.ceil(document.documentElement.scrollTop + document.documentElement.clientHeight) >= document.documentElement.scrollHeight - 5;
+        setCanScroll(isScrollable && !isScrolledToBottom);
+      }, 100);
     };
 
     checkScroll();
-    window.addEventListener("scroll", checkScroll);
-    window.addEventListener("resize", checkScroll);
+    window.addEventListener("scroll", checkScroll, { passive: true });
+    window.addEventListener("resize", checkScroll, { passive: true });
 
     const observer = new MutationObserver(checkScroll);
     observer.observe(document.body, { childList: true, subtree: true });
 
     return () => {
+      if (timeoutId) clearTimeout(timeoutId);
       window.removeEventListener("scroll", checkScroll);
       window.removeEventListener("resize", checkScroll);
       observer.disconnect();
     };
   }, []);
 
-  // Proactively scan the active bundle for privacy issues so the UI is always up to date
+  // Proactively scan the active bundle for sensitive secrets so privacy alerts update dynamically
   useEffect(() => {
     async function scanActiveBundle() {
       if (!activeBundleId) {
@@ -162,6 +266,19 @@ export default function Popup() {
     scanActiveBundle();
   }, [activeBundleId]);
 
+  /**
+   * Updates the active bundle selection and synchronizes settings in IndexedDB.
+   */
+  const handleSelect = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const id = e.target.value;
+    setLocalActiveBundleId(id);
+    await setActiveBundleId(id);
+  };
+
+  /**
+   * Composes, sanitizes, copies to clipboard, and attempts synthetic in-page injection
+   * of the active bundle into the current AI chat window.
+   */
   const handleActivate = async () => {
     if (!activeBundleId) return;
     try {
@@ -176,8 +293,7 @@ export default function Popup() {
       if (!template) throw new Error("Template not found");
       let formatted = template.format(composed);
 
-      // --- Privacy Scrubber ---
-      // Intercept and mask sensitive patterns before data leaves the extension
+      // Invariant: Scrub text before data leaves extension boundary
       const scrubResult = scrubAndReport(formatted);
       formatted = scrubResult.scrubbedText;
       
@@ -190,27 +306,40 @@ export default function Popup() {
         return;
       }
 
-      // Copy to clipboard
+      // Copy to clipboard as baseline fallback
       await navigator.clipboard.writeText(formatted);
 
-    // Auto-inject if on a known platform
-    if (detectedPlatform && chrome && chrome.tabs) {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs[0]?.id) {
-          chrome.tabs.sendMessage(tabs[0].id, { action: "INJECT_CONTEXT", context: formatted }, (res) => {
-            if (chrome.runtime.lastError) {
-              setNeedsReload(true);
-            }
-          });
-        }
-      });
-    }
-
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      // Auto-inject if on a known platform
+      if (detectedPlatform && chrome && chrome.tabs) {
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          if (tabs[0]?.id) {
+            chrome.tabs.sendMessage(tabs[0].id, { action: "INJECT_CONTEXT", context: formatted }, (res) => {
+              if (chrome.runtime.lastError) {
+                setNeedsReload(true);
+              } else if (res && !res.success) {
+                console.warn("ContxtAI injection notice:", res.error);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              } else {
+                setNeedsReload(false);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              }
+            });
+          }
+        });
+      } else {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
     } catch (err) { console.error("Failed to copy", err); }
   };
 
+  /**
+   * Injects a specific domain tag subset to combat LLM Context Fade in long chats.
+   *
+   * @param tag - Tag name to filter and inject (e.g. "coding", "writing").
+   */
   const handleInjectTag = async (tag: string) => {
     if (!activeBundleId) return;
     try {
@@ -219,7 +348,7 @@ export default function Popup() {
       const composed = await composeContext(activeBundleId, {
         platform: targetPlatform,
         tokenBudget: config.defaultBudget,
-        activeTags: [tag] // Only inject this specific tag to refresh context
+        activeTags: [tag] // Only inject fields matching this specific tag
       });
       const template = getTemplate(targetPlatform);
       if (!template) throw new Error("Template not found");
@@ -249,8 +378,10 @@ export default function Popup() {
     }
   };
 
-  const [distilling, setDistilling] = useState(false);
-
+  /**
+   * Injects an autonomous distillation prompt into the active chat session
+   * requesting the AI to summarize conversation rules into a structured JSON schema.
+   */
   const handleExtract = async () => {
     const prompt = `Analyze this entire conversation thoroughly. I want to extract the most important context to save into my permanent ContxtAI profile.
 Please perform a deep extraction of all implicit and explicit knowledge, preferences, constraints, and project details mentioned or demonstrated.
@@ -297,32 +428,57 @@ Output ONLY valid JSON inside a \`\`\`json block. Do not include any preamble, c
     }
   };
 
-  const handleSaveImport = async () => {
+  /**
+   * Parses, validates, and persists distilled JSON context fields either into
+   * the active profile or a newly initialized profile bundle.
+   */
+  const handleSaveDistilledContext = async () => {
     if (!importJson.trim()) return;
     try {
       const cleanStr = importJson.replace(/```json/g, "").replace(/```/g, "").trim();
       const parsed = JSON.parse(cleanStr);
-      if (!Array.isArray(parsed)) throw new Error("Expected JSON array");
+      if (!Array.isArray(parsed)) throw new Error("Expected array");
 
-      const targetBundle = bundles.find(b => b.id === activeBundleId);
-      if (!targetBundle) throw new Error("No active profile");
+      let targetId = activeBundleId;
+      if (importTarget === "new") {
+        if (!newProfileName.trim()) {
+          alert("Please enter a name for the new profile.");
+          return;
+        }
+        const newBundle = await createBundle({
+          name: newProfileName,
+          description: "Distilled from chat",
+          fields: []
+        });
+        targetId = newBundle.id;
+        await setActiveBundleId(newBundle.id);
+      }
 
-      const newFields = parsed.map((item: any) => ({
-        id: crypto.randomUUID(),
-        label: item.label || "Distilled Field",
-        content: item.content || "",
-        weight: item.weight || 5,
-        tags: item.tags || ["general"]
-      }));
-
-      const updated = { ...targetBundle, fields: [...targetBundle.fields, ...newFields] };
-      await saveBundle(updated);
+      if (!targetId) {
+        alert("Failed to find active bundle.");
+        return;
+      }
       
-      // Update local state to reflect the new fields
-      setBundles(bundles.map(b => b.id === updated.id ? updated : b));
-      alert("JSON context successfully imported and saved!");
-    } catch (err) {
-      alert("Failed to parse or save JSON. Please check the format.");
+      const bundle = await loadBundle(targetId);
+      if (!bundle) {
+        alert("Target profile not found.");
+        return;
+      }
+      
+      bundle.fields = [...bundle.fields, ...parsed];
+      await saveBundle(bundle);
+
+      setShowImport(false);
+      setImportJson("");
+      setNewProfileName("");
+      setImportTarget("existing");
+      
+      // Smoothly refresh bundle state without jarring page reload
+      const allBundles = await getAllBundles();
+      setBundles(allBundles);
+      if (targetId) setLocalActiveBundleId(targetId);
+    } catch (e) {
+      alert("Failed to parse and save JSON: " + (e instanceof Error ? e.message : String(e)));
     }
   };
 
@@ -406,52 +562,7 @@ Output ONLY valid JSON inside a \`\`\`json block. Do not include any preamble, c
 
             <div style={{ display: "flex", gap: "8px" }}>
               <button
-                onClick={async () => {
-                  if (!importJson.trim()) return;
-                  try {
-                    const cleanStr = importJson.replace(/```json/g, "").replace(/```/g, "").trim();
-                    const parsed = JSON.parse(cleanStr);
-                    if (!Array.isArray(parsed)) throw new Error("Expected array");
-
-                    let targetId = activeBundleId;
-                    if (importTarget === "new") {
-                      if (!newProfileName.trim()) {
-                        alert("Please enter a name for the new profile.");
-                        return;
-                      }
-                      const newBundle = await createBundle({
-                        name: newProfileName,
-                        description: "Distilled from chat",
-                        fields: []
-                      });
-                      targetId = newBundle.id;
-                      await setActiveBundleId(newBundle.id);
-                    }
-
-                    if (!targetId) {
-                      alert("Failed to find active bundle.");
-                      return;
-                    }
-                    
-                    const bundle = await loadBundle(targetId);
-                    if (!bundle) {
-                      alert("Target profile not found.");
-                      return;
-                    }
-                    
-                    bundle.fields = [...bundle.fields, ...parsed];
-                    await saveBundle(bundle);
-
-                    setShowImport(false);
-                    setImportJson("");
-                    setNewProfileName("");
-                    setImportTarget("existing");
-                    // Optionally trigger a reload of data
-                    window.location.reload();
-                  } catch (e) {
-                    alert("Failed to parse and save JSON: " + (e instanceof Error ? e.message : String(e)));
-                  }
-                }}
+                onClick={handleSaveDistilledContext}
                 style={{
                   flex: 1, padding: "10px", backgroundColor: "#3ecf8e", color: "#1c1c1c",
                   border: "none", borderRadius: "6px", fontSize: "13px", fontWeight: "600", cursor: "pointer"

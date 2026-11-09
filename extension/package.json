@@ -9,7 +9,22 @@
     "package": "plasmo package"
   },
   "manifest": {
-    "permissions": ["activeTab"]
+    "permissions": [
+      "activeTab",
+      "storage",
+      "clipboardWrite"
+    ],
+    "host_permissions": [
+      "https://chatgpt.com/*",
+      "https://claude.ai/*",
+      "https://gemini.google.com/*",
+      "https://grok.com/*",
+      "https://*.grok.com/*",
+      "https://x.ai/*",
+      "https://*.x.ai/*",
+      "https://chat.deepseek.com/*",
+      "https://*.deepseek.com/*"
+    ]
   },
   "dependencies": {
     "@contxtai/core": "workspace:*",

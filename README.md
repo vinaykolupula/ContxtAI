@@ -97,11 +97,11 @@ The heart of ContxtAI. Create or edit profiles, define identity rules, and add s
 ---
 
 ### One-Click Context Injection
-Inject your selected context directly into supported AI platforms with a single click. No more copy-pasting project descriptions between ChatGPT, Claude, and Gemini.
+Inject your selected context directly into supported AI platforms with a single click. No more copy-pasting project descriptions between ChatGPT, Claude, Gemini, Grok, and DeepSeek. Powered by a resilient, self-healing **Universal Injection Pipeline** that seamlessly synchronizes with modern rich-text editors (Lexical, ProseMirror, Quill, and native inputs).
 
 <p align="center"><img src="./extension/assets/inject-button.png" alt="Inject Button UI" /></p>
 
-💡 **Use Case:** Start a new ChatGPT session. Click the ContxtAI extension icon and press **"Inject Selected Context"**. Your preferred profile context instantly drop right into the chat box!
+💡 **Use Case:** Start a new ChatGPT, Claude, Grok, or DeepSeek session. Click the ContxtAI extension icon and press **"Inject Selected Context"**. Your preferred profile context instantly drops right into the chat box!
 
 ---
 
@@ -188,26 +188,20 @@ ContxtAI is structured as a `pnpm` monorepo containing two main packages:
 
 ## Supported Platforms
 
-Currently supported AI platforms:
+Currently supported AI platforms (with native one-click context bridges and 8k+ token ceilings):
 
-- ChatGPT
+- **ChatGPT** (`chatgpt.com`, `chat.openai.com`) — 8,000 token budget (Lexical editor bridge)
+- **Claude** (`claude.ai`) — 8,000 token budget (ProseMirror contenteditable bridge)
+- **Gemini** (`gemini.google.com`) — 10,000 token budget (Rich-textarea bridge)
+- **Grok** (`grok.com`, `x.ai`) — 8,000 token budget (Lexical / ProseMirror bridge)
+- **DeepSeek** (`chat.deepseek.com`) — 8,000 token budget (Dynamic textarea bridge)
 
-- Claude
+More platforms are planned and under active exploration:
 
-- Gemini
-
-More platforms are planned:
-
-- Cursor
-
-- Grok
-
+- Cursor (`.cursorrules` integration)
 - Perplexity
-
 - Open WebUI
-
 - Ollama WebUI
-
 - Local LLM interfaces
 
 

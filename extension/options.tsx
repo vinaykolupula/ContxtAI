@@ -1,12 +1,45 @@
-import React, { useEffect, useState } from "react";
-import { getAllBundles, createBundle, saveBundle, deleteBundle } from "@contxtai/core";
+/**
+ * @fileoverview Full-Page Options & Profile Management Dashboard
+ * Houses the primary configuration suite for ContxtAI, including:
+ * - Profile creation, editing, deletion, and debounced auto-saving.
+ * - Knowledge field management with granular priority weights and domain tags.
+ * - Full-profile JSON export and import workflows.
+ * - Embedded documentation and interactive feature guides.
+ */
+
+import React, { useEffect, useState, useRef } from "react";
+import { getAllBundles, createBundle, saveBundle, deleteBundle, exportBundle, importBundle } from "@contxtai/core";
 import type { ContextBundle } from "@contxtai/core";
 import iconUrl from "data-base64:~assets/icon.png";
 
+/**
+ * Root options dashboard component.
+ */
 export default function Options() {
+  // ---------------------------------------------------------------------------
+  // Profile Management & Navigation State
+  // ---------------------------------------------------------------------------
+  /** List of all saved ContextBundles loaded from IndexedDB. */
   const [bundles, setBundles] = useState<ContextBundle[]>([]);
+  /**
+   * Currently active sidebar tab or bundle UUID.
+   * Special value '__docs__' displays the HelpDocs component.
+   */
   const [selectedBundleId, setSelectedBundleId] = useState<string | null>(null);
 
+  // ---------------------------------------------------------------------------
+  // Profile Deletion & Full-Import Modal State
+  // ---------------------------------------------------------------------------
+  /** UUID of the bundle queued for permanent deletion confirmation. */
+  const [bundleToDelete, setBundleToDelete] = useState<string | null>(null);
+  /** Visibility toggle for the full profile JSON import modal. */
+  const [showImportProfileModal, setShowImportProfileModal] = useState(false);
+  /** Raw text content of the profile JSON string being imported. */
+  const [profileJsonInput, setProfileJsonInput] = useState("");
+  /** Validation error message encountered during profile JSON import, if any. */
+  const [profileImportError, setProfileImportError] = useState<string | null>(null);
+
+  // Initialize fonts, inspect route query params (?tab=docs), and load bundle records
   useEffect(() => {
     const link = document.createElement("link");
     link.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap";
@@ -23,6 +56,9 @@ export default function Options() {
     loadBundles();
   }, []);
 
+  /**
+   * Loads all bundles from IndexedDB and auto-selects the first bundle if none is chosen.
+   */
   const loadBundles = async () => {
     try {
       const all = await getAllBundles();
@@ -38,17 +74,42 @@ export default function Options() {
     } catch (err) { console.error("Failed to load bundles", err); }
   };
 
+  /**
+   * Creates a new empty context profile and activates it for editing.
+   */
   const handleCreateBundle = async () => {
     const newBundle = await createBundle({ name: "New Bundle", description: "", fields: [] });
     setBundles([...bundles, newBundle]);
     setSelectedBundleId(newBundle.id);
   };
 
-  const handleDeleteBundle = async (id: string) => {
-    if (!confirm("Delete this bundle permanently?")) return;
-    await deleteBundle(id);
-    if (selectedBundleId === id) setSelectedBundleId(null);
+  /**
+   * Finalizes profile deletion from IndexedDB and refreshes the sidebar list.
+   */
+  const confirmDelete = async () => {
+    if (!bundleToDelete) return;
+    await deleteBundle(bundleToDelete);
+    if (selectedBundleId === bundleToDelete) setSelectedBundleId(null);
+    setBundleToDelete(null);
     await loadBundles();
+  };
+
+  /**
+   * Parses, validates, and persists an imported ContextBundle JSON string.
+   */
+  const handleImportFullProfile = async () => {
+    if (!profileJsonInput.trim()) return;
+    try {
+      const cleanJson = profileJsonInput.replace(/```json/g, "").replace(/```/g, "").trim();
+      const imported = await importBundle(cleanJson);
+      setShowImportProfileModal(false);
+      setProfileJsonInput("");
+      setProfileImportError(null);
+      await loadBundles();
+      setSelectedBundleId(imported.id);
+    } catch (err) {
+      setProfileImportError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const activeBundle = bundles.find(b => b.id === selectedBundleId);
@@ -95,7 +156,30 @@ export default function Options() {
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", padding: "0 8px" }}>
           <h3 style={{ margin: 0, fontSize: "12px", color: "#a1a1aa", fontWeight: "500" }}>PROFILES</h3>
-          <button onClick={handleCreateBundle} style={{ background: "transparent", border: "none", color: "#a1a1aa", fontSize: "16px", cursor: "pointer", display: "flex", alignItems: "center" }} onMouseEnter={e => e.currentTarget.style.color = "#ededed"} onMouseLeave={e => e.currentTarget.style.color = "#a1a1aa"}>+</button>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+            <button
+              onClick={() => {
+                setProfileJsonInput("");
+                setProfileImportError(null);
+                setShowImportProfileModal(true);
+              }}
+              title="Import Profile from JSON"
+              style={{ background: "transparent", border: "none", color: "#a1a1aa", fontSize: "14px", cursor: "pointer", display: "flex", alignItems: "center" }}
+              onMouseEnter={e => e.currentTarget.style.color = "#3ecf8e"}
+              onMouseLeave={e => e.currentTarget.style.color = "#a1a1aa"}
+            >
+              📥
+            </button>
+            <button
+              onClick={handleCreateBundle}
+              title="Create New Profile"
+              style={{ background: "transparent", border: "none", color: "#a1a1aa", fontSize: "16px", cursor: "pointer", display: "flex", alignItems: "center" }}
+              onMouseEnter={e => e.currentTarget.style.color = "#ededed"}
+              onMouseLeave={e => e.currentTarget.style.color = "#a1a1aa"}
+            >
+              +
+            </button>
+          </div>
         </div>
 
         <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -127,7 +211,7 @@ export default function Options() {
               onSave={(updated) => {
                 setBundles(bundles.map(b => b.id === updated.id ? updated : b));
               }}
-              onDelete={() => handleDeleteBundle(activeBundle.id)}
+              onDelete={() => setBundleToDelete(activeBundle.id)}
             />
           ) : (
             <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", flexDirection: "column", color: "#a1a1aa" }}>
@@ -137,10 +221,115 @@ export default function Options() {
           )}
         </div>
       </div>
+
+      {bundleToDelete && (
+        <div style={{
+          position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh",
+          backgroundColor: "rgba(0,0,0,0.75)", backdropFilter: "blur(4px)",
+          display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000
+        }}>
+          <div style={{
+            backgroundColor: "#232323", border: "1px solid #333", borderRadius: "10px",
+            padding: "24px", width: "400px", maxWidth: "90%", color: "#ededed",
+            boxShadow: "0 20px 40px rgba(0,0,0,0.5)"
+          }}>
+            <h3 style={{ margin: "0 0 12px 0", fontSize: "16px", color: "#ff4d4f" }}>Delete Profile?</h3>
+            <p style={{ margin: "0 0 20px 0", fontSize: "13px", color: "#a1a1aa", lineHeight: "1.5" }}>
+              Are you sure you want to permanently delete this context profile? This action cannot be undone.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+              <button
+                onClick={() => setBundleToDelete(null)}
+                style={{ padding: "8px 16px", backgroundColor: "transparent", color: "#a1a1aa", border: "1px solid #333", borderRadius: "6px", cursor: "pointer", fontSize: "13px" }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmDelete}
+                style={{ padding: "8px 16px", backgroundColor: "#ff4d4f", color: "#ffffff", border: "none", borderRadius: "6px", cursor: "pointer", fontSize: "13px", fontWeight: "600" }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showImportProfileModal && (
+        <div style={{
+          position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh",
+          backgroundColor: "rgba(0,0,0,0.75)", backdropFilter: "blur(4px)",
+          display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000
+        }}>
+          <div style={{
+            backgroundColor: "#232323", border: "1px solid #333", borderRadius: "10px",
+            padding: "24px", width: "520px", maxWidth: "90%", color: "#ededed",
+            boxShadow: "0 20px 40px rgba(0,0,0,0.5)"
+          }}>
+            <h3 style={{ margin: "0 0 10px 0", fontSize: "16px", color: "#3ecf8e" }}>Import Context Profile</h3>
+            <p style={{ margin: "0 0 14px 0", fontSize: "13px", color: "#a1a1aa", lineHeight: "1.5" }}>
+              Paste a full exported ContextBundle JSON string. It will be validated and added as a new profile.
+            </p>
+
+            <textarea
+              value={profileJsonInput}
+              onChange={e => {
+                setProfileJsonInput(e.target.value);
+                setProfileImportError(null);
+              }}
+              placeholder='{ "id": "...", "name": "My Profile", "fields": [ ... ] }'
+              style={{
+                width: "100%", height: "140px", padding: "12px", backgroundColor: "#1c1c1c",
+                border: "1px solid #333", borderRadius: "6px", color: "#ededed",
+                fontSize: "12px", fontFamily: "monospace", resize: "vertical", outline: "none",
+                marginBottom: "12px"
+              }}
+            />
+
+            {profileImportError && (
+              <div style={{ color: "#ff4d4f", fontSize: "12px", marginBottom: "12px" }}>
+                ⚠️ {profileImportError}
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+              <button
+                onClick={() => {
+                  setShowImportProfileModal(false);
+                  setProfileJsonInput("");
+                  setProfileImportError(null);
+                }}
+                style={{ padding: "8px 16px", backgroundColor: "transparent", color: "#a1a1aa", border: "1px solid #333", borderRadius: "6px", cursor: "pointer", fontSize: "13px" }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleImportFullProfile}
+                disabled={!profileJsonInput.trim()}
+                style={{
+                  padding: "8px 18px",
+                  backgroundColor: profileJsonInput.trim() ? "#3ecf8e" : "#2a2a2a",
+                  color: profileJsonInput.trim() ? "#1c1c1c" : "#666",
+                  border: "none", borderRadius: "6px", cursor: profileJsonInput.trim() ? "pointer" : "default",
+                  fontSize: "13px", fontWeight: "600"
+                }}
+              >
+                Import Profile
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
+/**
+ * Renders the integrated Help & Documentation manual.
+ * Provides interactive walkthroughs, UI mockups, and real-world developer use cases
+ * covering Active Profiles, Injection, Distillation, Micro-Capture, Context Thermometer,
+ * Context Fade warnings, and Privacy Scrubber behavior.
+ */
 function HelpDocs() {
   return (
     <div style={{ color: "#ededed", lineHeight: "1.6" }}>
@@ -326,7 +515,7 @@ function HelpDocs() {
         {/* Feature 6: Context Thermometer */}
         <h3 style={{ fontSize: "15px", color: "#ededed", marginBottom: "8px" }}>6. Context Thermometer</h3>
         <p style={{ fontSize: "14px", color: "#a1a1aa", marginBottom: "16px", marginTop: 0 }}>
-          You can't give an AI an infinite amount of instructions. Every AI model has a "budget" (e.g., ChatGPT acts best when your initial instructions are under 4,000 tokens). The Context Thermometer is a visual progress bar in the popup that tells you if your profile is getting too heavy.
+          You can't give an AI an infinite amount of instructions. Every AI model has a "budget" (e.g., ChatGPT acts best when your initial instructions are under 8,000 tokens). The Context Thermometer is a visual progress bar in the popup that tells you if your profile is getting too heavy.
         </p>
 
         {/* Mock UI: Context Thermometer */}
@@ -445,28 +634,71 @@ function HelpDocs() {
   );
 }
 
-function BundleEditor({ bundle, onSave, onDelete }: any) {
-  const [editingBundle, setEditingBundle] = useState<ContextBundle>(bundle);
-  const [saveTimeout, setSaveTimeout] = useState<any>(null);
+/**
+ * Props for the BundleEditor component.
+ */
+interface BundleEditorProps {
+  /** The target ContextBundle record to edit. */
+  bundle: ContextBundle;
+  /** Callback fired immediately when modifications occur to update parent state. */
+  onSave: (bundle: ContextBundle) => void;
+  /** Callback to trigger profile deletion modal. */
+  onDelete: () => void;
+}
 
+/**
+ * Interactive profile editor supporting debounced auto-saving to IndexedDB,
+ * individual field configuration (priority, tags, markdown content), and JSON import/export.
+ */
+function BundleEditor({ bundle, onSave, onDelete }: BundleEditorProps) {
+  // ---------------------------------------------------------------------------
+  // Local Editing State & Debounced Auto-Save
+  // ---------------------------------------------------------------------------
+  /** Local in-memory clone of the bundle being edited. */
+  const [editingBundle, setEditingBundle] = useState<ContextBundle>(bundle);
+  /** Debounce timer reference to avoid flooding IndexedDB on every single keystroke. */
+  const saveTimeoutRef = useRef<any>(null);
+
+  // ---------------------------------------------------------------------------
+  // Distilled Fields JSON Import Modal State
+  // ---------------------------------------------------------------------------
+  /** Visibility toggle for the inline JSON fields import modal. */
+  const [showImportModal, setShowImportModal] = useState(false);
+  /** Raw text of JSON fields array being pasted into the modal. */
+  const [importJsonText, setImportJsonText] = useState("");
+  /** Validation error encountered during JSON parsing. */
+  const [importError, setImportError] = useState<string | null>(null);
+
+  // Re-synchronize local state whenever a different bundle is selected in the sidebar
   useEffect(() => {
     setEditingBundle(bundle);
-  }, [bundle.id]); // Only reset local state when the selected bundle ID changes
+  }, [bundle.id]);
 
+  /**
+   * Debounces persistence to IndexedDB (400ms delay) while immediately notifying the parent component.
+   *
+   * @param updated - The updated ContextBundle object.
+   */
   const triggerSave = (updated: ContextBundle) => {
     onSave(updated);
-    if (saveTimeout) clearTimeout(saveTimeout);
-    setSaveTimeout(setTimeout(() => {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
       saveBundle(updated).catch(err => console.error("Auto-save failed", err));
-    }, 500));
+    }, 400);
   };
 
+  /**
+   * Updates top-level string metadata (e.g. name, description) on the editing bundle.
+   */
   const handleChange = (field: string, value: any) => {
     const updated = { ...editingBundle, [field]: value };
     setEditingBundle(updated);
     triggerSave(updated);
   };
 
+  /**
+   * Updates optional user persona fields (e.g. name, role, company).
+   */
   const handleUpdateIdentity = (field: string, value: string) => {
     const updated = {
       ...editingBundle,
@@ -476,12 +708,18 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
     triggerSave(updated);
   };
 
+  /**
+   * Updates an individual field within the bundle by its unique ID.
+   */
   const handleUpdateField = (id: string, updates: any) => {
     const updated = { ...editingBundle, fields: editingBundle.fields.map((f: any) => f.id === id ? { ...f, ...updates } : f) };
     setEditingBundle(updated);
     triggerSave(updated);
   };
 
+  /**
+   * Toggles the presence of a categorical tag on a field.
+   */
   const toggleTag = (fieldId: string, tag: string) => {
     const field = editingBundle.fields.find((f: any) => f.id === fieldId);
     if (!field) return;
@@ -490,6 +728,9 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
     handleUpdateField(fieldId, { tags: newTags });
   };
 
+  /**
+   * Appends a new blank context field to the current bundle.
+   */
   const handleAddField = () => {
     const newField = { id: crypto.randomUUID(), label: "New Field", content: "", weight: 5, tags: ["general"] };
     const updated = { ...editingBundle, fields: [...editingBundle.fields, newField] };
@@ -497,6 +738,9 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
     triggerSave(updated);
   };
 
+  /**
+   * Deletes a field from the current bundle by its unique ID.
+   */
   const handleDeleteField = (id: string) => {
     const updated = { ...editingBundle, fields: editingBundle.fields.filter((f: any) => f.id !== id) };
     setEditingBundle(updated);
@@ -505,32 +749,54 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
 
   const inputStyle = { width: "100%", padding: "10px 14px", borderRadius: "6px", border: "1px solid #333333", backgroundColor: "#232323", color: "#ededed", fontSize: "14px", fontFamily: "inherit", outline: "none", transition: "border-color 0.2s", boxSizing: "border-box" as any };
 
+  /** Standard predefined tag taxonomy matching platform routing rules. */
   const AVAILABLE_TAGS = ["general", "coding", "technical", "writing", "design", "project", "research"];
 
-  const handleImportJSON = () => {
-    const jsonStr = prompt("Paste the distilled JSON array here:");
-    if (!jsonStr) return;
+  /**
+   * Validates and imports a JSON array of fields into the current bundle.
+   */
+  const handleProcessImport = () => {
+    if (!importJsonText.trim()) return;
     try {
-      // Strip markdown code blocks if the user copied them
-      const cleanStr = jsonStr.replace(/```json/g, "").replace(/```/g, "").trim();
+      const cleanStr = importJsonText.replace(/```json/g, "").replace(/```/g, "").trim();
       const parsed = JSON.parse(cleanStr);
-      if (!Array.isArray(parsed)) throw new Error("Expected an array");
+      if (!Array.isArray(parsed)) throw new Error("Expected a JSON array of fields: [ { label, content } ]");
 
-      const newFields = parsed.map((item: any) => ({
+      const newFields = parsed.map((item: any, idx: number) => ({
         id: crypto.randomUUID(),
-        label: item.label || "Imported Field",
-        content: item.content || "",
-        weight: item.weight || 5,
-        tags: item.tags || ["general"]
+        label: typeof item.label === "string" && item.label.trim() ? item.label.trim() : `Imported Field ${idx + 1}`,
+        content: typeof item.content === "string" ? item.content : String(item.content ?? ""),
+        weight: typeof item.weight === "number" ? Math.min(10, Math.max(1, item.weight)) : 5,
+        tags: Array.isArray(item.tags) ? item.tags : ["general"]
       }));
 
       const updated = { ...editingBundle, fields: [...editingBundle.fields, ...newFields] };
       setEditingBundle(updated);
       triggerSave(updated);
-      alert(`Successfully imported ${newFields.length} context fields!`);
+      setShowImportModal(false);
+      setImportJsonText("");
+      setImportError(null);
     } catch (err) {
-      alert("Failed to parse JSON. Make sure it matches the expected schema.");
-      console.error(err);
+      setImportError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  /**
+   * Serializes the active bundle and triggers a client-side JSON file download.
+   */
+  const handleExportProfile = async () => {
+    try {
+      const json = await exportBundle(editingBundle.id);
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const safeName = (editingBundle.name || "profile").toLowerCase().replace(/[^a-z0-9]/g, '_');
+      a.download = `${safeName}.contxtai.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Export failed", err);
     }
   };
 
@@ -542,14 +808,24 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "40px" }}>
         <h1 style={{ margin: "0", fontSize: "24px", fontWeight: "500", color: "#ededed" }}>Profile Editor</h1>
-        <button
-          onClick={onDelete}
-          style={{ padding: "8px 16px", backgroundColor: "#2a2a2a", color: "#ff4d4f", border: "1px solid #333333", borderRadius: "6px", cursor: "pointer", fontSize: "13px", fontWeight: "500", transition: "all 0.2s" }}
-          onMouseEnter={e => e.currentTarget.style.backgroundColor = "#333333"}
-          onMouseLeave={e => e.currentTarget.style.backgroundColor = "#2a2a2a"}
-        >
-          Delete Profile
-        </button>
+        <div style={{ display: "flex", gap: "10px" }}>
+          <button
+            onClick={handleExportProfile}
+            style={{ padding: "8px 16px", backgroundColor: "transparent", color: "#3ecf8e", border: "1px solid #3ecf8e", borderRadius: "6px", cursor: "pointer", fontSize: "13px", fontWeight: "500", transition: "all 0.2s" }}
+            onMouseEnter={e => e.currentTarget.style.backgroundColor = "rgba(62, 207, 142, 0.1)"}
+            onMouseLeave={e => e.currentTarget.style.backgroundColor = "transparent"}
+          >
+            Export JSON
+          </button>
+          <button
+            onClick={onDelete}
+            style={{ padding: "8px 16px", backgroundColor: "#2a2a2a", color: "#ff4d4f", border: "1px solid #333333", borderRadius: "6px", cursor: "pointer", fontSize: "13px", fontWeight: "500", transition: "all 0.2s" }}
+            onMouseEnter={e => e.currentTarget.style.backgroundColor = "#333333"}
+            onMouseLeave={e => e.currentTarget.style.backgroundColor = "#2a2a2a"}
+          >
+            Delete Profile
+          </button>
+        </div>
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px", marginBottom: "24px" }}>
@@ -585,7 +861,7 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
         <h2 style={{ margin: 0, fontSize: "18px", fontWeight: "500" }}>Knowledge Fields</h2>
         <div style={{ display: "flex", gap: "12px" }}>
           <button
-            onClick={handleImportJSON}
+            onClick={() => setShowImportModal(true)}
             style={{ padding: "8px 16px", backgroundColor: "transparent", color: "#3ecf8e", border: "1px solid #3ecf8e", borderRadius: "6px", cursor: "pointer", fontSize: "13px", fontWeight: "500", transition: "all 0.2s" }}
             onMouseEnter={e => e.currentTarget.style.backgroundColor = "rgba(62, 207, 142, 0.1)"}
             onMouseLeave={e => e.currentTarget.style.backgroundColor = "transparent"}
@@ -673,6 +949,72 @@ function BundleEditor({ bundle, onSave, onDelete }: any) {
           </div>
         ))}
       </div>
+
+      {showImportModal && (
+        <div style={{
+          position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh",
+          backgroundColor: "rgba(0,0,0,0.75)", backdropFilter: "blur(4px)",
+          display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000
+        }}>
+          <div style={{
+            backgroundColor: "#232323", border: "1px solid #333", borderRadius: "10px",
+            padding: "24px", width: "520px", maxWidth: "90%", color: "#ededed",
+            boxShadow: "0 20px 40px rgba(0,0,0,0.5)"
+          }}>
+            <h3 style={{ margin: "0 0 10px 0", fontSize: "16px", color: "#3ecf8e" }}>Import Distilled Context JSON</h3>
+            <p style={{ margin: "0 0 14px 0", fontSize: "13px", color: "#a1a1aa", lineHeight: "1.5" }}>
+              Paste a JSON array containing extracted context fields. Markdown code blocks are automatically stripped.
+            </p>
+
+            <textarea
+              value={importJsonText}
+              onChange={e => {
+                setImportJsonText(e.target.value);
+                setImportError(null);
+              }}
+              placeholder='[ { "label": "...", "content": "...", "weight": 8, "tags": ["coding"] } ]'
+              style={{
+                width: "100%", height: "140px", padding: "12px", backgroundColor: "#1c1c1c",
+                border: "1px solid #333", borderRadius: "6px", color: "#ededed",
+                fontSize: "12px", fontFamily: "monospace", resize: "vertical", outline: "none",
+                marginBottom: "12px"
+              }}
+            />
+
+            {importError && (
+              <div style={{ color: "#ff4d4f", fontSize: "12px", marginBottom: "12px" }}>
+                ⚠️ {importError}
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+              <button
+                onClick={() => {
+                  setShowImportModal(false);
+                  setImportJsonText("");
+                  setImportError(null);
+                }}
+                style={{ padding: "8px 16px", backgroundColor: "transparent", color: "#a1a1aa", border: "1px solid #333", borderRadius: "6px", cursor: "pointer", fontSize: "13px" }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleProcessImport}
+                disabled={!importJsonText.trim()}
+                style={{
+                  padding: "8px 18px",
+                  backgroundColor: importJsonText.trim() ? "#3ecf8e" : "#2a2a2a",
+                  color: importJsonText.trim() ? "#1c1c1c" : "#666",
+                  border: "none", borderRadius: "6px", cursor: importJsonText.trim() ? "pointer" : "default",
+                  fontSize: "13px", fontWeight: "600"
+                }}
+              >
+                Import Fields
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

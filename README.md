@@ -4,7 +4,7 @@
   <br/>
   
   [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-  [![Version](https://img.shields.io/badge/version-0.1.0--beta-green.svg)](package.json)
+  [![Version](https://img.shields.io/badge/version-0.2.0--beta-green.svg)](package.json)
   [![Architecture](https://img.shields.io/badge/architecture-Plasmo%20%7C%20React%20%7C%20TypeScript-orange)]()
 </div>
 
@@ -268,23 +268,14 @@ The deployable zip file will be located in `extension/build/`.
 
 ## 🤝 Contributing
 
-ContxtAI is designed to be highly extensible. You can contribute without touching the core engine!
+ContxtAI is designed to be highly extensible, and we welcome contributions of all levels!
 
-- **Add a new AI Platform:** Create a new bridge file in `extension/contents/bridges/` to handle DOM injection for a new site (e.g., Perplexity, xai).
+- **Add a new AI Platform:** Create a new bridge in `extension/contents/bridges/` using our Universal Injection Pipeline (e.g., Perplexity, Open WebUI, Ollama).
+- **Add a Formatting Template:** Create a template in `core/src/templates/` to format context tailored for specific tools.
+- **Improve the Core Engine & Security:** Add new DLP scrubbing patterns in `core/src/engine/scrubber.ts`.
+- **Build Future Roadmap Features:** Help implement Personas, Parameterized Prompt Templates, Local MiniLM Semantic RAG, or In-Page Command Palette (`Cmd + Shift + K`).
 
-- **Add a new Formatting Template:** Create a template file in `core/src/templates/` to define how context should be formatted for specific tools (e.g., Midjourney).
-
-- **Improve the Core Engine:** Help us build V2 features like SQLite WASM integration and Local MiniLM Embeddings for semantic retrieval.
-
-- We're also exploring a few big features :
-
-1) **Personas:** Pre-configured persona profiles for tailored AI behaviors
-
-2) **Prompt Templates:** Reusable structured templates for common workflows
-
-3) **Centralized / Git-like Versioning DB:** Tracking, branching, and syncing context changes over time
-
-Please read our [Documentation](ContxtAI_Documentation.md) for a deep dive into the architecture before contributing.
+For detailed instructions, architecture setup, testing standards, and the full future wishlist, please read our **[Contribution Guide](CONTRIBUTIONS.md)** and **[Documentation](ContxtAI_Documentation.md)**.
 
 ---
 

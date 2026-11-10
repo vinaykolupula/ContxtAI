@@ -1,7 +1,7 @@
 {
   "name": "extension",
   "displayName": "ContxtAI",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Portable Context Layer for AI",
   "scripts": {
     "dev": "plasmo dev",
@@ -11,7 +11,6 @@
   "manifest": {
     "permissions": [
       "activeTab",
-      "storage",
       "clipboardWrite"
     ],
     "host_permissions": [
